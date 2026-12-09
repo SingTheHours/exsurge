@@ -627,7 +627,8 @@ export class ChantScore {
           const img = ctxt.dropCapImageMap[letter];
           this.dropCap = new DropCapImage(
             ctxt, img.url, img.width, img.height,
-            img.baselineRatio, img.paddingLeft, img.paddingRight
+            img.baselineRatio, img.paddingLeft, img.paddingRight,
+            img.box, img.layer
           );
           // Strip the letter from lyrics (same as generateDropCap)
           lyrics.dropCap = this.dropCap;

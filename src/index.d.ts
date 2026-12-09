@@ -315,6 +315,20 @@ declare module "exsurge" {
         baselineRatio: number;
         paddingLeft: number;
         paddingRight: number;
+        /**
+         * The part of the picture that layout reads and that is drawn, as
+         * fractions (0..1) of the picture: the picture is drawn cropped to
+         * it, in a nested `svg.dropCapBox` that holds the whole picture.
+         * Absent, the whole picture is the box.
+         */
+        box?: { left: number; top: number; right: number; bottom: number };
+        /**
+         * Where a page that draws the rest of the picture itself should put
+         * it: under its text ("behind", the default) or over it. ExSurge
+         * only marks the crop with it (`dropCapBoxFront`). Read only with a
+         * box.
+         */
+        layer?: "behind" | "front";
       };
     };
   }

@@ -2918,26 +2918,73 @@ export class DropCap extends TextElement {
 }
 
 export class DropCapImage extends ChantLayoutElement {
-  constructor(ctxt, imageUrl, naturalWidth, naturalHeight, baselineRatio, paddingLeftMultiplier, paddingRightMultiplier) {
+  /**
+   * @param {{left: number, top: number, right: number, bottom: number}} [box]
+   *   The part of the picture that layout reads and that is drawn, as
+   *   fractions (0..1) of the picture: `bounds` is this box, and the picture
+   *   is drawn cropped to it (see createSvgNode). Absent (or not a box inside
+   *   the picture), the whole picture is the box.
+   * @param {"behind"|"front"} [layer] Where a page that draws the rest of the
+   *   picture itself should put it: under its text (the default) or over it.
+   *   ExSurge draws nothing with it; it only says so on the crop (the class
+   *   `dropCapBoxFront`). Read only with a box.
+   */
+  constructor(ctxt, imageUrl, naturalWidth, naturalHeight, baselineRatio, paddingLeftMultiplier, paddingRightMultiplier, box, layer) {
     super();
     this.imageUrl = imageUrl;
     this.naturalWidth = naturalWidth;
     this.naturalHeight = naturalHeight;
     this.baselineRatio = baselineRatio;
+    this.box = DropCapImage.usableBox(box);
+    this.layer = this.box && layer === "front" ? "front" : "behind";
 
     // Scale to match single-line drop cap size (textStyles.dropCap.size)
     var targetHeight = ctxt.textStyles.dropCap.size;
-    var scale = targetHeight / naturalHeight;
-    this.bounds.width = naturalWidth * scale;
+    if (this.box) {
+      // The box is what is scaled to the target height, and what has a width.
+      var boxWidth = naturalWidth * (this.box.right - this.box.left);
+      var boxHeight = naturalHeight * (this.box.bottom - this.box.top);
+      this.bounds.width = boxWidth * (targetHeight / boxHeight);
+    } else {
+      var scale = targetHeight / naturalHeight;
+      this.bounds.width = naturalWidth * scale;
+    }
     this.bounds.height = targetHeight;
 
-    // origin.y = how far baseline is from top of image
+    // origin.y = how far baseline is from top of image (of the box, with one)
     this.origin.y = this.bounds.height * baselineRatio;
 
     this.paddingLeft = ctxt.staffInterval * paddingLeftMultiplier;
     this.paddingRight = ctxt.staffInterval * paddingRightMultiplier;
     this.paddingLeftMultiplier = paddingLeftMultiplier;
     this.paddingRightMultiplier = paddingRightMultiplier;
+  }
+
+  // The box as given, or null where it is not four numbers naming a
+  // rectangle with some area inside the picture.
+  static usableBox(box) {
+    if (!box) return null;
+    var sides = [box.left, box.top, box.right, box.bottom];
+    for (var i = 0; i < sides.length; i++) {
+      if (typeof sides[i] !== "number" || !isFinite(sides[i])) return null;
+      if (sides[i] < 0 || sides[i] > 1) return null;
+    }
+    if (box.right <= box.left || box.bottom <= box.top) return null;
+    return {
+      left: box.left,
+      top: box.top,
+      right: box.right,
+      bottom: box.bottom
+    };
+  }
+
+  // Whether any of the picture lies outside the box, and so outside `bounds`.
+  overflows() {
+    var box = this.box;
+    return (
+      box !== null &&
+      (box.left > 0 || box.top > 0 || box.right < 1 || box.bottom < 1)
+    );
   }
 
   // No-op: image dimensions don't need font-based recalculation
@@ -2954,27 +3001,76 @@ export class DropCapImage extends ChantLayoutElement {
     // Canvas fallback — not used in our SVG pipeline but required by interface
   }
 
+  // A picture with art outside its box is drawn cropped to the box: the
+  // whole picture (getSvgProps) inside a nested svg whose viewport is the box
+  // (getBoxSvgProps), which clips to it. So a chant never draws outside the
+  // room it laid out, wherever it is shown. The nested picture still carries
+  // the whole picture's place and size, in the line's coordinates, for a page
+  // that draws the rest of the art itself.
   createSvgNode(ctxt) {
-    return QuickSvg.createNode("image", this.getSvgProps());
+    var image = QuickSvg.createNode("image", this.getSvgProps());
+    if (!this.overflows()) return image;
+    return QuickSvg.createNode("svg", this.getBoxSvgProps(), image);
   }
 
   createSvgTree(ctxt) {
-    return QuickSvg.createSvgTree("image", this.getSvgProps());
+    var image = QuickSvg.createSvgTree("image", this.getSvgProps());
+    if (!this.overflows()) return image;
+    return QuickSvg.createSvgTree("svg", this.getBoxSvgProps(), image);
   }
 
   createSvgFragment(ctxt) {
-    return QuickSvg.createFragment("image", this.getSvgProps());
+    var image = QuickSvg.createFragment("image", this.getSvgProps());
+    if (!this.overflows()) return image;
+    return QuickSvg.createFragment("svg", this.getBoxSvgProps(), image);
   }
 
-  getSvgProps() {
+  // The box, as laid out: where a picture without one is drawn.
+  getBoxRect() {
     return {
-      "xlink:href": this.imageUrl,
       x: this.bounds.x - this.bounds.width / 2,
       y: this.bounds.y - this.origin.y,
       width: this.bounds.width,
-      height: this.bounds.height,
+      height: this.bounds.height
+    };
+  }
+
+  // The nested svg that crops the picture to its box: its viewport is the
+  // box, and its viewBox the same rectangle, so what is inside keeps the
+  // line's coordinates.
+  getBoxSvgProps() {
+    var rect = this.getBoxRect();
+    return {
+      class: "dropCapBox" + (this.layer === "front" ? " dropCapBoxFront" : ""),
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      viewBox: [rect.x, rect.y, rect.width, rect.height].join(" ")
+    };
+  }
+
+  getSvgProps() {
+    var rect = this.getBoxRect();
+    var props = {
+      "xlink:href": this.imageUrl,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
       class: "dropCapImage"
     };
+    if (this.box) {
+      // The whole picture, sized and placed so that its box lands on bounds.
+      var box = this.box;
+      var pictureWidth = rect.width / (box.right - box.left);
+      var pictureHeight = rect.height / (box.bottom - box.top);
+      props.x -= box.left * pictureWidth;
+      props.y -= box.top * pictureHeight;
+      props.width = pictureWidth;
+      props.height = pictureHeight;
+    }
+    return props;
   }
 }
 
