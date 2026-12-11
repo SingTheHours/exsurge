@@ -747,9 +747,10 @@ export class ChantLine extends ChantLayoutElement {
     });
   }
 
-  // `indent` moves the left end of the staff of a line below the drop cap's
-  // rows to the right: of a line the drop cap picture's wrap line passes
-  // (ChantScore.layoutLinesBesideDropCapArt).
+  // `indent` moves the left end of the line's staff to the right: of a line
+  // below the drop cap's rows that the drop cap picture's wrap line passes,
+  // and of any line of a score with no drop cap that a wrap segment from
+  // outside the score passes (ChantScore.layoutLinesBesideDropCapArt).
   buildFromChantNotationIndex(ctxt, newElementStart, width, indent = 0) {
     // todo: reset / clear the children we have in case they have data
     var notations = this.score.notations,
@@ -799,6 +800,10 @@ export class ChantLine extends ChantLayoutElement {
       this.staffLeft += padding;
       if (this.score.dropCap)
         this.paddingLeft = dcPadL;
+
+      // Only for a wrap segment from outside the score: nothing else
+      // indents a first line.
+      if (indent > 0) this.staffLeft += indent;
     } else {
       // If this line is within the drop cap span (e.g., line 2 when dropCapLines=2),
       // apply the same staffLeft indent as line 1

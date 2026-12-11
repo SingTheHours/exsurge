@@ -132,6 +132,30 @@ declare module "exsurge" {
     useDropCap: boolean;
     dropCap: DropCap & { overrideFontSize?: number };
     dropCapLines: number;
+    /**
+     * Wrap segments from outside the score: art drawn beside the score (a
+     * neighbouring block's drop cap picture) that lies over it. Each is one
+     * straight line in the score's units (those of `layoutChantLines`'
+     * width), its ends in either order. A chant line that a segment passes
+     * in height starts to the right of it, by at most half the layout
+     * width; a segment carries its own padding. Set before
+     * `layoutChantLines`.
+     *
+     * - `fromTop`: measured from the score's top left, y going down, as
+     *   `createSvgNodeForEachLine` stacks the lines. Each line is indented
+     *   to the rightmost x the segments reach within its own band.
+     * - `fromBottom`: measured from the score's bottom left, y going UP.
+     *   From the first line a segment passes, every line to the end is
+     *   indented by the rightmost x any of them reaches, so that the result
+     *   does not depend on how many lines the indent adds.
+     *
+     * The rows beside the score's own drop cap ignore both. Null, or no
+     * usable segment: the layout is as without it.
+     */
+    externalWrapSegments: {
+      fromTop?: { x1: number; y1: number; x2: number; y2: number }[];
+      fromBottom?: { x1: number; y1: number; x2: number; y2: number }[];
+    } | null;
     annotation: Annotation | null;
     compiled: boolean;
     autoColoring: boolean;

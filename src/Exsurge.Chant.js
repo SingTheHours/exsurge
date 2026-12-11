@@ -450,6 +450,16 @@ export class ChantScore {
     this.dropCap = null;
     this.dropCapLines = 1;
 
+    // Wrap segments from outside the score: art of something drawn beside
+    // the score (another block's drop cap picture) that lies over it. Each
+    // is one straight line, {x1, y1, x2, y2} in the score's units, its ends
+    // in either order; a chant line a segment passes starts to the right of
+    // it (layoutLinesBesideDropCapArt). `fromTop` are measured from the
+    // score's top left as its lines are drawn (createSvgNodeForEachLine), y
+    // going down; `fromBottom` from its bottom left, y going UP. Null (or
+    // no usable segment): the lines are laid out as without it.
+    this.externalWrapSegments = null;
+
     this.annotation = null;
 
     this.compiled = false;
@@ -776,12 +786,15 @@ export class ChantScore {
 
     var spaceBetweenSystems = ctxt.staffInterval * ctxt.spaceBetweenSystems;
 
-    // Only for a drop cap picture with a wrap line: what each line was built
-    // from, for layoutLinesBesideDropCapArt to build some of them again.
+    // Only for a drop cap picture with a wrap line, and for wrap segments
+    // from outside the score: what each line was built from, for
+    // layoutLinesBesideDropCapArt to build some of them again.
+    var externalWrap = width > 0 ? this.usableExternalWrapSegments() : null;
     var wrapStates =
-      width > 0 &&
-      this.dropCap instanceof DropCapImage &&
-      this.dropCap.wrapBelow
+      (width > 0 &&
+        this.dropCap instanceof DropCapImage &&
+        this.dropCap.wrapBelow) ||
+      externalWrap
         ? []
         : null;
 
@@ -967,7 +980,8 @@ export class ChantScore {
         width,
         wrapStates,
         y,
-        spaceBetweenSystems
+        spaceBetweenSystems,
+        externalWrap
       );
     }
 
@@ -1017,6 +1031,60 @@ export class ChantScore {
     }
   }
 
+  // externalWrapSegments as two lists of usable segments (four finite
+  // numbers naming a line that goes some way up or down), or null where
+  // neither list has one.
+  usableExternalWrapSegments() {
+    var given = this.externalWrapSegments;
+    if (!given) return null;
+    var usable = (list) =>
+      (Array.isArray(list) ? list : []).filter((segment) => {
+        if (!segment) return false;
+        var ends = [segment.x1, segment.y1, segment.x2, segment.y2];
+        for (var i = 0; i < ends.length; i++) {
+          if (typeof ends[i] !== "number" || !isFinite(ends[i])) return false;
+        }
+        return segment.y1 !== segment.y2;
+      });
+    var fromTop = usable(given.fromTop);
+    var fromBottom = usable(given.fromBottom);
+    if (!fromTop.length && !fromBottom.length) return null;
+    return { fromTop: fromTop, fromBottom: fromBottom };
+  }
+
+  // The rightmost x that `segments` reach between `top` and `bottom` (the
+  // rule of DropCapImage.getWrapIndent, with no padding: a segment from
+  // outside carries its own); 0 where none passes through the band, and
+  // where they lie left of x 0 there.
+  static wrapSegmentsReach(segments, top, bottom) {
+    var reach = 0;
+    for (var i = 0; i < segments.length; i++) {
+      var s = segments[i];
+      var upper = s.y1 < s.y2 ? [s.x1, s.y1] : [s.x2, s.y2];
+      var lower = s.y1 < s.y2 ? [s.x2, s.y2] : [s.x1, s.y1];
+      var from = Math.max(top, upper[1]);
+      var to = Math.min(bottom, lower[1]);
+      if (!(to > from)) continue;
+      var xAt = (y) =>
+        upper[0] +
+        ((lower[0] - upper[0]) * (y - upper[1])) / (lower[1] - upper[1]);
+      reach = Math.max(reach, xAt(from), xAt(to));
+    }
+    return reach;
+  }
+
+  // Whether any of `segments` passes through the band in height, wherever
+  // it lies across.
+  static wrapSegmentsPass(segments, top, bottom) {
+    for (var i = 0; i < segments.length; i++) {
+      var s = segments[i];
+      var from = Math.max(top, Math.min(s.y1, s.y2));
+      var to = Math.min(bottom, Math.max(s.y1, s.y2));
+      if (to > from) return true;
+    }
+    return false;
+  }
+
   // A drop cap picture's wrap line (DropCapImage.wrapBelow): a line below
   // the rows the picture's box spans, which the wrap line passes, starts to
   // the right of it, clear of the art that hangs out of the box there.
@@ -1030,77 +1098,202 @@ export class ChantScore {
   // can only ask for more: fewer notes fit, never more). A score with no
   // such line is left exactly as it was laid out.
   //
+  // Wrap segments from outside the score (`external`, as
+  // usableExternalWrapSegments gives them) indent a line in the same way,
+  // and a line takes the larger of what each asks for. They are read
+  // against the lines as they are DRAWN, one svg under the other
+  // (createSvgNodeForEachLine), which is how a page that measured them saw
+  // the score. The rows beside the score's own drop cap ignore them (the
+  // drop cap would have to move with its rows); a score with no drop cap
+  // has no such rows, and its first line is indented like any other.
+  //
+  // Segments measured from the TOP ask line by line, as the wrap line does.
+  // Segments measured from the BOTTOM cannot: indenting a line can add a
+  // line, and every line then lies somewhere else above the bottom. So the
+  // score is laid out without them; from the first line one of them passes
+  // in height, every line to the end is built again, indented by the
+  // rightmost x any of them reaches. However many lines that makes, the
+  // lines above it are as they were and as tall as they were, so the
+  // segments still lie within the indented lines -- unless those came out
+  // shorter than before, which is looked for and answered by starting one
+  // line higher (twice at most).
+  //
   // `states` holds the lineBuildState of each line in this.lines, and `y`
   // where the next line would go; returns `y` for the lines as they now are.
-  layoutLinesBesideDropCapArt(ctxt, width, states, y, spaceBetweenSystems) {
+  layoutLinesBesideDropCapArt(
+    ctxt,
+    width,
+    states,
+    y,
+    spaceBetweenSystems,
+    external
+  ) {
     var dropCap = this.dropCap;
+    var ownWrap =
+      dropCap instanceof DropCapImage && dropCap.wrapBelow ? dropCap : null;
+    var fromTop = external ? external.fromTop : [];
+    var fromBottom = external ? external.fromBottom : [];
     var firstLine = this.lines[0];
-    var firstBelow = this.dropCapLines > 1 ? this.dropCapLines : 1;
+    var firstBelow = dropCap
+      ? this.dropCapLines > 1
+        ? this.dropCapLines
+        : 1
+      : 0;
+
+    // What a line takes of the stack of svgs the lines are drawn as, and
+    // where a line starts in that stack.
+    var drawnHeightOf = (line) => line.bounds.height + ctxt.staffInterval * 1.5;
+    var drawnTopOf = (index) => {
+      var top = 0;
+      for (var i = 0; i < index && i < this.lines.length; i++)
+        top += drawnHeightOf(this.lines[i]);
+      return top;
+    };
 
     // The indent for a line whose top is at `top`: the picture is placed in
     // the first line's coordinates, whose origin is at that line's bounds.y.
+    // `drawnTop` is the same top in the stack of svgs, for the segments from
+    // outside, and `least` what the line is indented by whatever its band.
     // At most half the line's width, so a line keeps half for its notes
     // however far right the wrap line lies (a line indented past its own
     // width would draw its notes off the staff); where the wrap line asks
     // for more, the art lies over the rest of the line, as it does over a
     // line with no wrap line.
     var maxIndent = width > 0 ? width / 2 : Infinity;
-    var indentFor = (line, top) =>
-      Math.min(
-        maxIndent,
-        dropCap.getWrapIndent(
-          top - firstLine.bounds.y,
-          top - firstLine.bounds.y + line.bounds.height
-        )
-      );
+    var indentFor = (line, top, drawnTop, least) => {
+      var indent = least;
+      if (ownWrap) {
+        indent = Math.max(
+          indent,
+          ownWrap.getWrapIndent(
+            top - firstLine.bounds.y,
+            top - firstLine.bounds.y + line.bounds.height
+          )
+        );
+      }
+      if (fromTop.length) {
+        indent = Math.max(
+          indent,
+          ChantScore.wrapSegmentsReach(
+            fromTop,
+            drawnTop,
+            drawnTop + line.bounds.height
+          )
+        );
+      }
+      return Math.min(maxIndent, indent);
+    };
     var topOf = (line) => line.bounds.y - line.origin.y;
 
-    var start = firstBelow;
-    var indent = 0;
-    for (; start < this.lines.length; start++) {
-      indent = indentFor(this.lines[start], topOf(this.lines[start]));
-      if (indent > 0) break;
-    }
-    if (start >= this.lines.length) return y;
+    // Builds the lines again from line `start`: that one with `indent`, and
+    // each one after it with `least`, or more where its own band asks.
+    var rebuildFrom = (start, indent, least) => {
+      // What the layout added to `y` beyond the lines themselves.
+      var last = this.lines[this.lines.length - 1];
+      var beyondLines =
+        y - (topOf(last) + last.bounds.height + spaceBetweenSystems);
 
-    // What the layout added to `y` beyond the lines themselves.
-    var last = this.lines[this.lines.length - 1];
-    var beyondLines =
-      y - (topOf(last) + last.bounds.height + spaceBetweenSystems);
+      var state = states[start];
+      var drawnTop = drawnTopOf(start);
+      y = topOf(this.lines[start]);
+      this.lines.length = start;
+      states.length = start;
+      this.restoreLineBuildState(ctxt, state);
 
-    var state = states[start];
-    y = topOf(this.lines[start]);
-    this.lines.length = start;
-    this.restoreLineBuildState(ctxt, state);
+      var currIndex;
+      do {
+        var line;
+        for (var builds = 1; ; builds++) {
+          line = new ChantLine(this);
+          line.buildFromChantNotationIndex(
+            ctxt,
+            state.notationIndex,
+            width,
+            indent
+          );
+          line.performLayout(ctxt);
+          var needed = indentFor(line, y, drawnTop, least);
+          if (!(needed > indent) || builds >= 3) break;
+          indent = needed;
+          this.restoreLineBuildState(ctxt, state);
+        }
+        currIndex = line.notationsStartIndex + line.numNotationsOnLine;
+        line.elementIndex = this.lines.length;
+        this.lines.push(line);
+        states.push(state);
+        line.bounds.y = -line.bounds.y + y;
+        y += line.bounds.height + spaceBetweenSystems;
+        drawnTop += drawnHeightOf(line);
 
-    var currIndex;
-    do {
-      var line;
-      for (var builds = 1; ; builds++) {
-        line = new ChantLine(this);
-        line.buildFromChantNotationIndex(
-          ctxt,
-          state.notationIndex,
-          width,
-          indent
+        state = this.lineBuildState(ctxt, currIndex);
+        indent = least;
+      } while (currIndex < this.notations.length);
+
+      y += beyondLines;
+    };
+
+    if (ownWrap || fromTop.length) {
+      var start = firstBelow;
+      var startDrawnTop = drawnTopOf(start);
+      var indent = 0;
+      for (; start < this.lines.length; start++) {
+        indent = indentFor(
+          this.lines[start],
+          topOf(this.lines[start]),
+          startDrawnTop,
+          0
         );
-        line.performLayout(ctxt);
-        var needed = indentFor(line, y);
-        if (!(needed > indent) || builds >= 3) break;
-        indent = needed;
-        this.restoreLineBuildState(ctxt, state);
+        if (indent > 0) break;
+        startDrawnTop += drawnHeightOf(this.lines[start]);
       }
-      currIndex = line.notationsStartIndex + line.numNotationsOnLine;
-      line.elementIndex = this.lines.length;
-      this.lines.push(line);
-      line.bounds.y = -line.bounds.y + y;
-      y += line.bounds.height + spaceBetweenSystems;
+      if (start < this.lines.length) rebuildFrom(start, indent, 0);
+    }
 
-      state = this.lineBuildState(ctxt, currIndex);
-      indent = 0;
-    } while (currIndex < this.notations.length);
+    if (fromBottom.length) {
+      var reach = 0;
+      for (var i = 0; i < fromBottom.length; i++)
+        reach = Math.max(reach, fromBottom[i].x1, fromBottom[i].x2);
+      var least = Math.min(maxIndent, reach);
+      var rebuiltFrom = Infinity;
+      for (var round = 0; least > 0 && round < 3; round++) {
+        // The segments, measured from the top of the lines as they now are.
+        var height = drawnTopOf(this.lines.length);
+        var fromHere = fromBottom.map((s) => ({
+          x1: s.x1,
+          y1: height - s.y1,
+          x2: s.x2,
+          y2: height - s.y2
+        }));
+        var first = firstBelow;
+        var firstDrawnTop = drawnTopOf(first);
+        for (; first < this.lines.length; first++) {
+          var band = this.lines[first].bounds.height;
+          if (
+            ChantScore.wrapSegmentsPass(
+              fromHere,
+              firstDrawnTop,
+              firstDrawnTop + band
+            )
+          )
+            break;
+          firstDrawnTop += drawnHeightOf(this.lines[first]);
+        }
+        if (first >= this.lines.length || first >= rebuiltFrom) break;
+        rebuildFrom(
+          first,
+          indentFor(
+            this.lines[first],
+            topOf(this.lines[first]),
+            firstDrawnTop,
+            least
+          ),
+          least
+        );
+        rebuiltFrom = first;
+      }
+    }
 
-    return y + beyondLines;
+    return y;
   }
 
   paginate(height) {
