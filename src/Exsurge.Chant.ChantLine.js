@@ -747,7 +747,10 @@ export class ChantLine extends ChantLayoutElement {
     });
   }
 
-  buildFromChantNotationIndex(ctxt, newElementStart, width) {
+  // `indent` moves the left end of the staff of a line below the drop cap's
+  // rows to the right: of a line the drop cap picture's wrap line passes
+  // (ChantScore.layoutLinesBesideDropCapArt).
+  buildFromChantNotationIndex(ctxt, newElementStart, width, indent = 0) {
     // todo: reset / clear the children we have in case they have data
     var notations = this.score.notations,
       beginningLyrics = null,
@@ -808,6 +811,8 @@ export class ChantLine extends ChantLayoutElement {
         this.staffLeft += dcPadding;
         this.paddingLeft = dcPadL;
       }
+
+      if (indent > 0) this.staffLeft += indent;
 
       prev = notations[newElementStart - 1];
       if (

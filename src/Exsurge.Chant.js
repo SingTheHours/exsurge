@@ -628,7 +628,7 @@ export class ChantScore {
           this.dropCap = new DropCapImage(
             ctxt, img.url, img.width, img.height,
             img.baselineRatio, img.paddingLeft, img.paddingRight,
-            img.box, img.layer
+            img.box, img.layer, img.wrapBelow
           );
           // Strip the letter from lyrics (same as generateDropCap)
           lyrics.dropCap = this.dropCap;
@@ -776,7 +776,17 @@ export class ChantScore {
 
     var spaceBetweenSystems = ctxt.staffInterval * ctxt.spaceBetweenSystems;
 
+    // Only for a drop cap picture with a wrap line: what each line was built
+    // from, for layoutLinesBesideDropCapArt to build some of them again.
+    var wrapStates =
+      width > 0 &&
+      this.dropCap instanceof DropCapImage &&
+      this.dropCap.wrapBelow
+        ? []
+        : null;
+
     do {
+      if (wrapStates) wrapStates.push(this.lineBuildState(ctxt, currIndex));
       var line = new ChantLine(this);
 
       line.buildFromChantNotationIndex(ctxt, currIndex, width);
@@ -847,8 +857,10 @@ export class ChantScore {
       y = width > 0 ? this.titles.layoutTitles(ctxt, width) : 0;
       currIndex = 0;
       ctxt.activeClef = this.startingClef;
+      if (wrapStates) wrapStates = [];
 
       do {
+        if (wrapStates) wrapStates.push(this.lineBuildState(ctxt, currIndex));
         var line = new ChantLine(this);
         line.buildFromChantNotationIndex(ctxt, currIndex, width);
         currIndex = line.notationsStartIndex + line.numNotationsOnLine;
@@ -947,6 +959,18 @@ export class ChantScore {
       }
     }
 
+    // Last, once the drop cap picture and the first line are where they
+    // will be drawn (the block above moves both after its lines are built).
+    if (wrapStates) {
+      y = this.layoutLinesBesideDropCapArt(
+        ctxt,
+        width,
+        wrapStates,
+        y,
+        spaceBetweenSystems
+      );
+    }
+
     // When dropCapLines > 1, use inline font-size on the drop cap to prevent
     // CSS cascade issues (all SVGs share the same .dropCap CSS selector).
     if (this.dropCapLines > 1 && this.dropCap && !(this.dropCap instanceof DropCapImage)) {
@@ -967,6 +991,107 @@ export class ChantScore {
     }
 
     if (finishedCallback) finishedCallback(this);
+  }
+
+  // What building a line reads from the context and leaves changed: the
+  // clef in force, and a brace left open by the line before.
+  lineBuildState(ctxt, notationIndex) {
+    var brace = ctxt.lastStartBrace;
+    return {
+      notationIndex: notationIndex,
+      activeClef: ctxt.activeClef,
+      lastStartBrace: brace,
+      lastStartBraceNote: brace ? brace.note : null
+    };
+  }
+
+  // Puts the context back as it was before a line was built, to build that
+  // line again.
+  restoreLineBuildState(ctxt, state) {
+    ctxt.activeClef = state.activeClef;
+    if (state.lastStartBrace) {
+      state.lastStartBrace.note = state.lastStartBraceNote;
+      ctxt.lastStartBrace = state.lastStartBrace;
+    } else {
+      delete ctxt.lastStartBrace;
+    }
+  }
+
+  // A drop cap picture's wrap line (DropCapImage.wrapBelow): a line below
+  // the rows the picture's box spans, which the wrap line passes, starts to
+  // the right of it, clear of the art that hangs out of the box there.
+  //
+  // The lines are laid out by now, and the picture and the first line are
+  // where they will be drawn. From the first line that needs an indent on,
+  // the lines are built again: that one with its indent, and those after it
+  // because their notes are no longer the same. A line is built with no
+  // indent, then with the one its own band asks for, and once more if the
+  // indented line came out taller and the wrap line asks for more there (it
+  // can only ask for more: fewer notes fit, never more). A score with no
+  // such line is left exactly as it was laid out.
+  //
+  // `states` holds the lineBuildState of each line in this.lines, and `y`
+  // where the next line would go; returns `y` for the lines as they now are.
+  layoutLinesBesideDropCapArt(ctxt, width, states, y, spaceBetweenSystems) {
+    var dropCap = this.dropCap;
+    var firstLine = this.lines[0];
+    var firstBelow = this.dropCapLines > 1 ? this.dropCapLines : 1;
+
+    // The indent for a line whose top is at `top`: the picture is placed in
+    // the first line's coordinates, whose origin is at that line's bounds.y.
+    var indentFor = (line, top) =>
+      dropCap.getWrapIndent(
+        top - firstLine.bounds.y,
+        top - firstLine.bounds.y + line.bounds.height
+      );
+    var topOf = (line) => line.bounds.y - line.origin.y;
+
+    var start = firstBelow;
+    var indent = 0;
+    for (; start < this.lines.length; start++) {
+      indent = indentFor(this.lines[start], topOf(this.lines[start]));
+      if (indent > 0) break;
+    }
+    if (start >= this.lines.length) return y;
+
+    // What the layout added to `y` beyond the lines themselves.
+    var last = this.lines[this.lines.length - 1];
+    var beyondLines =
+      y - (topOf(last) + last.bounds.height + spaceBetweenSystems);
+
+    var state = states[start];
+    y = topOf(this.lines[start]);
+    this.lines.length = start;
+    this.restoreLineBuildState(ctxt, state);
+
+    var currIndex;
+    do {
+      var line;
+      for (var builds = 1; ; builds++) {
+        line = new ChantLine(this);
+        line.buildFromChantNotationIndex(
+          ctxt,
+          state.notationIndex,
+          width,
+          indent
+        );
+        line.performLayout(ctxt);
+        var needed = indentFor(line, y);
+        if (!(needed > indent) || builds >= 3) break;
+        indent = needed;
+        this.restoreLineBuildState(ctxt, state);
+      }
+      currIndex = line.notationsStartIndex + line.numNotationsOnLine;
+      line.elementIndex = this.lines.length;
+      this.lines.push(line);
+      line.bounds.y = -line.bounds.y + y;
+      y += line.bounds.height + spaceBetweenSystems;
+
+      state = this.lineBuildState(ctxt, currIndex);
+      indent = 0;
+    } while (currIndex < this.notations.length);
+
+    return y + beyondLines;
   }
 
   paginate(height) {

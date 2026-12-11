@@ -329,6 +329,13 @@ declare module "exsurge" {
          * box.
          */
         layer?: "behind" | "front";
+        /**
+         * The two ends of one straight line, as fractions (0..1) of the
+         * WHOLE picture, in either order. A chant line below the box's rows
+         * that the line passes starts to the right of it, clear of the art
+         * hanging out of the box there. Read only with a box.
+         */
+        wrapBelow?: { x1: number; y1: number; x2: number; y2: number };
       };
     };
   }

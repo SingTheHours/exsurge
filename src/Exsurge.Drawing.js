@@ -2928,8 +2928,14 @@ export class DropCapImage extends ChantLayoutElement {
    *   picture itself should put it: under its text (the default) or over it.
    *   ExSurge draws nothing with it; it only says so on the crop (the class
    *   `dropCapBoxFront`). Read only with a box.
+   * @param {{x1: number, y1: number, x2: number, y2: number}} [wrapBelow]
+   *   The two ends of one straight line, as fractions (0..1) of the WHOLE
+   *   picture, in either order. The chant's lines below the box's rows that
+   *   the line passes start to the right of it (getWrapIndent), so that
+   *   they clear art hanging down out of the box. Read only with a box;
+   *   absent (or not such a line), every later line starts at the left edge.
    */
-  constructor(ctxt, imageUrl, naturalWidth, naturalHeight, baselineRatio, paddingLeftMultiplier, paddingRightMultiplier, box, layer) {
+  constructor(ctxt, imageUrl, naturalWidth, naturalHeight, baselineRatio, paddingLeftMultiplier, paddingRightMultiplier, box, layer, wrapBelow) {
     super();
     this.imageUrl = imageUrl;
     this.naturalWidth = naturalWidth;
@@ -2937,6 +2943,7 @@ export class DropCapImage extends ChantLayoutElement {
     this.baselineRatio = baselineRatio;
     this.box = DropCapImage.usableBox(box);
     this.layer = this.box && layer === "front" ? "front" : "behind";
+    this.wrapBelow = this.box ? DropCapImage.usableWrapLine(wrapBelow) : null;
 
     // Scale to match single-line drop cap size (textStyles.dropCap.size)
     var targetHeight = ctxt.textStyles.dropCap.size;
@@ -2976,6 +2983,43 @@ export class DropCapImage extends ChantLayoutElement {
       right: box.right,
       bottom: box.bottom
     };
+  }
+
+  // The wrap line as given, or null where it is not four numbers inside the
+  // picture naming a line that goes some way down it.
+  static usableWrapLine(line) {
+    if (!line) return null;
+    var ends = [line.x1, line.y1, line.x2, line.y2];
+    for (var i = 0; i < ends.length; i++) {
+      if (typeof ends[i] !== "number" || !isFinite(ends[i])) return null;
+      if (ends[i] < 0 || ends[i] > 1) return null;
+    }
+    if (line.y1 === line.y2) return null;
+    return { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 };
+  }
+
+  // How far right what is drawn between `top` and `bottom` must start to
+  // clear the wrap line: the rightmost point of the part of the line inside
+  // that band, plus the right padding. In the coordinates the picture is
+  // placed in (getSvgProps: its first chant line's), so only once it has its
+  // final size and place. 0 where there is no wrap line, where it does not
+  // pass through the band, and where it lies left of x 0 there.
+  getWrapIndent(top, bottom) {
+    var line = this.wrapBelow;
+    if (!line) return 0;
+    var picture = this.getSvgProps();
+    var upper = line.y1 < line.y2 ? [line.x1, line.y1] : [line.x2, line.y2];
+    var lower = line.y1 < line.y2 ? [line.x2, line.y2] : [line.x1, line.y1];
+    var x1 = picture.x + upper[0] * picture.width;
+    var y1 = picture.y + upper[1] * picture.height;
+    var x2 = picture.x + lower[0] * picture.width;
+    var y2 = picture.y + lower[1] * picture.height;
+    var from = Math.max(top, y1);
+    var to = Math.min(bottom, y2);
+    if (!(to > from)) return 0;
+    var xAt = (y) => x1 + ((x2 - x1) * (y - y1)) / (y2 - y1);
+    var indent = Math.max(xAt(from), xAt(to)) + this.paddingRight;
+    return indent > 0 ? indent : 0;
   }
 
   // Whether any of the picture lies outside the box, and so outside `bounds`.
