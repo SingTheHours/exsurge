@@ -1039,10 +1039,19 @@ export class ChantScore {
 
     // The indent for a line whose top is at `top`: the picture is placed in
     // the first line's coordinates, whose origin is at that line's bounds.y.
+    // At most half the line's width, so a line keeps half for its notes
+    // however far right the wrap line lies (a line indented past its own
+    // width would draw its notes off the staff); where the wrap line asks
+    // for more, the art lies over the rest of the line, as it does over a
+    // line with no wrap line.
+    var maxIndent = width > 0 ? width / 2 : Infinity;
     var indentFor = (line, top) =>
-      dropCap.getWrapIndent(
-        top - firstLine.bounds.y,
-        top - firstLine.bounds.y + line.bounds.height
+      Math.min(
+        maxIndent,
+        dropCap.getWrapIndent(
+          top - firstLine.bounds.y,
+          top - firstLine.bounds.y + line.bounds.height
+        )
       );
     var topOf = (line) => line.bounds.y - line.origin.y;
 
