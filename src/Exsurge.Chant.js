@@ -449,6 +449,12 @@ export class ChantScore {
     this.useDropCap = useDropCap;
     this.dropCap = null;
     this.dropCapLines = 1;
+    // The lines the drop cap spans at its smallest (its page's own size),
+    // when the caller asks for more (`dropCapLines`): then a drop cap that
+    // would take more than half a line's width spans one staff fewer, down
+    // to this, and the score grows to hold its bottom (layoutChantLines).
+    // Null: dropCapLines is drawn as asked.
+    this.dropCapSmallLines = null;
 
     // Wrap segments from outside the score: art of something drawn beside
     // the score (another block's drop cap picture) that lies over it. Each
@@ -853,6 +859,26 @@ export class ChantScore {
       var currentOriginY = this.dropCap.origin.y;
       var scaleFactor = desiredOriginY / currentOriginY;
 
+      // A drop cap grown past its smallest (dropCapSmallLines) that would
+      // take more than half the line's width -- the letter and its padding,
+      // the indent it gives the lines beside it -- spans one staff fewer:
+      // the layout starts again from there, the drop cap as it was (nothing
+      // above has resized it), until it fits or is back at its smallest.
+      if (this.isDropCapGrown() && width > 0) {
+        var projectedPadding =
+          this.dropCap instanceof DropCapImage
+            ? ctxt.staffInterval *
+              (this.dropCap.paddingLeftMultiplier +
+                this.dropCap.paddingRightMultiplier)
+            : 2 * ctxt.staffInterval * ctxt.textStyles.dropCap.padding;
+        var projectedWidth =
+          this.dropCap.bounds.width * scaleFactor + projectedPadding;
+        if (projectedWidth > width / 2) {
+          this.dropCapLines -= 1;
+          return this.layoutChantLines(ctxt, width, finishedCallback);
+        }
+      }
+
       // Resize the drop cap
       if (this.dropCap instanceof DropCapImage) {
         this.dropCap.rescale(scaleFactor);
@@ -997,6 +1023,32 @@ export class ChantScore {
       );
     }
 
+    // A grown drop cap was sized against the lines of the first pass, and
+    // the lines built again around the wider letter can be shorter, so its
+    // bottom can pass the svg its lines are drawn in together
+    // (createSvgNodeForEachLine: each line's height and 1.5 staff intervals),
+    // which clips it. Then the last line it spans grows by as much, and every
+    // later line moves down with it.
+    if (this.isDropCapGrown() && this.dropCapLines > 1 && this.lines.length >= 2) {
+      // A line's bounds.y is where its origin is drawn (its svg translate),
+      // and the drop cap is placed in the first line's coordinates.
+      var dcBottom =
+        this.lines[0].bounds.y +
+        (this.dropCap.bounds.y - this.dropCap.origin.y) +
+        this.dropCap.bounds.height;
+      var spanEnd = Math.min(this.dropCapLines, this.lines.length) - 1;
+      var room = 0;
+      for (var spanned = 0; spanned <= spanEnd; spanned++)
+        room += this.lines[spanned].bounds.height + ctxt.staffInterval * 1.5;
+      var overrun = dcBottom - room;
+      if (overrun > 0) {
+        this.lines[spanEnd].bounds.height += overrun;
+        for (var after = spanEnd + 1; after < this.lines.length; after++)
+          this.lines[after].bounds.y += overrun;
+        y += overrun;
+      }
+    }
+
     // When dropCapLines > 1, use inline font-size on the drop cap to prevent
     // CSS cascade issues (all SVGs share the same .dropCap CSS selector).
     if (this.dropCapLines > 1 && this.dropCap && !(this.dropCap instanceof DropCapImage)) {
@@ -1017,6 +1069,17 @@ export class ChantScore {
     }
 
     if (finishedCallback) finishedCallback(this);
+  }
+
+  // A drop cap asked to span more lines than at its smallest
+  // (dropCapSmallLines), which layoutChantLines keeps within half a line's
+  // width and below which it grows the score.
+  isDropCapGrown() {
+    return (
+      !!this.dropCap &&
+      typeof this.dropCapSmallLines === "number" &&
+      this.dropCapLines > Math.max(1, this.dropCapSmallLines)
+    );
   }
 
   // What building a line reads from the context and leaves changed: the

@@ -133,6 +133,15 @@ declare module "exsurge" {
     dropCap: DropCap & { overrideFontSize?: number };
     dropCapLines: number;
     /**
+     * The lines the drop cap spans at its smallest (its page's own size),
+     * when `dropCapLines` asks for more. Then `layoutChantLines` steps the
+     * drop cap down one staff at a time while it (with its padding) would
+     * take more than half the layout width, never below this, leaving
+     * `dropCapLines` at the span drawn; and grows the last line it spans to
+     * hold its bottom. Null (the default): `dropCapLines` is drawn as asked.
+     */
+    dropCapSmallLines: number | null;
+    /**
      * Wrap segments from outside the score: art drawn beside the score (a
      * neighbouring block's drop cap picture) that lies over it. Each is one
      * straight line in the score's units (those of `layoutChantLines`'
