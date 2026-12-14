@@ -906,13 +906,20 @@ export class ChantScore {
       this.dropCap.bounds.x = dcFirstLine.paddingLeft + this.dropCap.bounds.width / 2;
       this.dropCap.bounds.y = dropCapTop + this.dropCap.origin.y;
 
-      // For single-line chants with placeholder lines: keep the drop cap at
-      // its 2-line position so the staff aligns with the top, then remove
-      // the placeholder lines and expand line 1 bounds to contain the drop cap.
+      // For chants shorter than the drop cap (placeholder lines): keep the
+      // drop cap at its N-line position so the staff aligns with the top,
+      // then remove the placeholder lines, expand the first real line upward
+      // to contain the drop cap (and its annotation) and the last real line
+      // downward. With one real line (a 2-line drop cap on a 1-line chant)
+      // that is the same line; with more (a 3-line drop cap on a 2-line
+      // chant) the lines after the first move down with it, and the drop
+      // cap's bottom is measured against the last.
       if (this.lines.some(function (l) { return l.isPlaceholder; })) {
-        var realLine = this.lines[0];
+        var realLines = this.lines.filter(function (l) { return !l.isPlaceholder; });
+        var realLine = realLines[0];
+        var lastRealLine = realLines[realLines.length - 1];
 
-        // Drop cap bounds.y is already set to the 2-line baseline position.
+        // Drop cap bounds.y is already set to the N-line baseline position.
         // The visual top of the drop cap is near the top of line 1's staff.
         var dcTopLocal = this.dropCap.bounds.y - this.dropCap.origin.y;
 
@@ -933,25 +940,30 @@ export class ChantScore {
           if (annotVisualTop < topLocal) topLocal = annotVisualTop;
         }
 
-        // Expand line bounds upward if content extends above current top
+        // Expand line bounds upward if content extends above current top;
+        // every later line moves down by as much.
         var currentTopLocal = -realLine.origin.y;
         if (topLocal < currentTopLocal) {
           var extraAbove = currentTopLocal - topLocal;
           realLine.bounds.height += extraAbove;
           realLine.origin.y += extraAbove;
-          realLine.bounds.y += extraAbove;
+          for (var r = 0; r < realLines.length; r++)
+            realLines[r].bounds.y += extraAbove;
         }
 
-        // Expand line bounds downward if drop cap extends below current bottom
-        var dcBottomLocal = this.dropCap.bounds.y;
-        var currentBottomLocal = realLine.bounds.height - realLine.origin.y;
+        // Expand the last real line downward if the drop cap extends below
+        // its bottom. The drop cap is placed in line 1's coordinates.
+        var dcBottomLocal =
+          this.dropCap.bounds.y - (lastRealLine.bounds.y - realLine.bounds.y);
+        var currentBottomLocal =
+          lastRealLine.bounds.height - lastRealLine.origin.y;
         if (dcBottomLocal > currentBottomLocal) {
-          realLine.bounds.height += dcBottomLocal - currentBottomLocal;
+          lastRealLine.bounds.height += dcBottomLocal - currentBottomLocal;
         }
 
         // Remove placeholder lines and reset y for correct total bounds
-        this.lines = this.lines.filter(function (l) { return !l.isPlaceholder; });
-        y = realLine.bounds.y + realLine.bounds.height + spaceBetweenSystems;
+        this.lines = realLines;
+        y = lastRealLine.bounds.y + lastRealLine.bounds.height + spaceBetweenSystems;
       } else if (this.annotation) {
         // Reposition annotation just above the full-sized drop cap
         var dcTop = this.dropCap.bounds.y - this.dropCap.origin.y;
