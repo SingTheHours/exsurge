@@ -1160,7 +1160,7 @@ export class ChantScore {
     return false;
   }
 
-  // A drop cap picture's wrap line (DropCapImage.wrapBelow): a line below
+  // A drop cap picture's wrap lines (DropCapImage.wrapBelow): a line below
   // the rows the picture's box spans, which the wrap line passes, starts to
   // the right of it, clear of the art that hangs out of the box there.
   //
